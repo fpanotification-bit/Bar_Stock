@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   ArchiveRestore,
@@ -60,7 +60,6 @@ import {
   googleSignIn,
   initAuth,
   logout,
-  refreshAccessToken,
   subscribeTokenStatus,
 } from './lib/googleAuth';
 import {
@@ -246,6 +245,8 @@ const MASCOT_AVATAR_SRC =
 
 export default function App() {
   const [needsAuth, setNeedsAuth] = useState(true);
+  const needsAuthRef = useRef(needsAuth);
+  needsAuthRef.current = needsAuth;
   const [needsTokenReconnect, setNeedsTokenReconnect] = useState(false);
   const [isReconnectingToken, setIsReconnectingToken] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -503,6 +504,8 @@ export default function App() {
     const unsubscribeToken = subscribeTokenStatus((hasValid) => {
       if (hasValid) {
         setNeedsTokenReconnect(false);
+      } else if (!needsAuthRef.current) {
+        setNeedsTokenReconnect(true);
       }
     });
     return () => {
@@ -551,35 +554,33 @@ export default function App() {
   };
 
   const requireToken = useCallback(async (): Promise<string | null> => {
-    const token = await ensureValidAccessToken(true);
-    if (!token) {
+    try {
+      const token = await ensureValidAccessToken(true);
+      if (!token) {
+        setNeedsTokenReconnect(true);
+        setErrorMessage(
+          'สิทธิ์เชื่อมต่อ Google Sheets หมดอายุ กรุณากดปุ่ม "ต่ออายุสิทธิ์ Google Sheets" ด้านบนเพื่อซิงค์ต่อ (ข้อมูลที่คีย์ไว้ยังไม่หาย)'
+        );
+        return null;
+      }
+      setNeedsTokenReconnect(false);
+      return token;
+    } catch (err) {
       setNeedsTokenReconnect(true);
       setErrorMessage(
-        'สิทธิ์เชื่อมต่อ Google Sheets หมดอายุ กรุณากดปุ่ม "ต่ออายุสิทธิ์ Google Sheets" ด้านบนเพื่อซิงค์ต่อ (ข้อมูลที่คีย์ไว้ยังไม่หาย)'
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถต่ออายุสิทธิ์ Google Sheets ได้ กรุณากดปุ่มด้านบนเพื่อลองใหม่'
       );
       return null;
     }
-    setNeedsTokenReconnect(false);
-    return token;
   }, []);
 
   const runWithFreshToken = useCallback(
     async <T,>(action: (token: string) => Promise<T>): Promise<T | null> => {
       const token = await requireToken();
       if (!token) return null;
-      try {
-        return await action(token);
-      } catch (err) {
-        if (err instanceof AuthExpiredError) {
-          clearAccessToken();
-          const renewed = await refreshAccessToken({ interactive: true });
-          if (renewed) {
-            setNeedsTokenReconnect(false);
-            return await action(renewed);
-          }
-        }
-        throw err;
-      }
+      return await action(token);
     },
     [requireToken]
   );
@@ -588,8 +589,11 @@ export default function App() {
     setIsReconnectingToken(true);
     setErrorMessage(null);
     try {
-      const token = await refreshAccessToken({ interactive: true });
+      const result = await googleSignIn({ forceAccountChooser: false });
+      const token = result?.accessToken || null;
       if (token) {
+        setUser(result?.user || user);
+        setNeedsAuth(false);
         setNeedsTokenReconnect(false);
         if (!connectedMetadata) {
           await restoreSavedSheet(token);

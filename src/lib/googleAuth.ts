@@ -12,48 +12,14 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
 
-const STORAGE_TOKEN_KEY = 'sales_ledger_oauth_token_v1';
-const STORAGE_TOKEN_EXP_KEY = 'sales_ledger_oauth_exp_v1';
 const STORAGE_LAST_EMAIL_KEY = 'sales_ledger_oauth_email_v1';
 const STORAGE_SCOPE_GRANTED_KEY = 'sales_ledger_oauth_scope_v1';
 
+// Clean up any legacy token entries from localStorage (tokens stay in-memory only)
+const LEGACY_STORAGE_TOKEN_KEY = 'sales_ledger_oauth_token_v1';
+const LEGACY_STORAGE_TOKEN_EXP_KEY = 'sales_ledger_oauth_exp_v1';
+
 const DEFAULT_TOKEN_TTL_MS = 50 * 60 * 1000; // 50 minutes safe default
-const PROACTIVE_REFRESH_BUFFER_MS = 8 * 60 * 1000; // Refresh silently when < 8 min left
-const SILENT_GIS_TIMEOUT_MS = 5000;
-
-interface GisTokenResponse {
-  access_token?: string;
-  expires_in?: number | string;
-  scope?: string;
-  error?: string;
-  error_description?: string;
-}
-
-interface GisTokenClient {
-  requestAccessToken: (overrideConfig?: {
-    prompt?: string;
-    hint?: string;
-  }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            hint?: string;
-            prompt?: string;
-            callback: (response: GisTokenResponse) => void;
-            error_callback?: (error: { type?: string; message?: string }) => void;
-          }) => GisTokenClient;
-        };
-      };
-    };
-  }
-}
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -63,15 +29,12 @@ void setPersistence(auth, browserLocalPersistence).catch(() => {
   // Ignore persistence configuration errors in restricted environments
 });
 
-const OAUTH_CLIENT_ID =
-  (firebaseConfig as { oAuthClientId?: string }).oAuthClientId || '';
-
 let isSigningIn = false;
+// In-memory access token cache (never stored in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
 let cachedTokenExpMs = 0;
 let activeRefreshPromise: Promise<string | null> | null = null;
-let proactiveRefreshTimer: number | null = null;
-let visibilityListenersBound = false;
+let expiryNotificationTimer: number | null = null;
 
 type TokenStatusListener = (hasValidToken: boolean) => void;
 const tokenListeners = new Set<TokenStatusListener>();
@@ -119,41 +82,32 @@ function removeStorage(key: string) {
   }
 }
 
-function loadStoredToken(): { token: string; expMs: number } | null {
-  const token = readStorage(STORAGE_TOKEN_KEY);
-  if (!token) return null;
-  const expRaw = readStorage(STORAGE_TOKEN_EXP_KEY);
-  const expMs = expRaw ? Number(expRaw) : 0;
-  if (!expMs || Date.now() >= expMs) {
-    removeStorage(STORAGE_TOKEN_KEY);
-    removeStorage(STORAGE_TOKEN_EXP_KEY);
-    return null;
-  }
-  return { token, expMs };
+function purgeLegacyStoredTokens() {
+  removeStorage(LEGACY_STORAGE_TOKEN_KEY);
+  removeStorage(LEGACY_STORAGE_TOKEN_EXP_KEY);
 }
 
-function clearProactiveRefreshTimer() {
-  if (proactiveRefreshTimer !== null && typeof window !== 'undefined') {
-    window.clearTimeout(proactiveRefreshTimer);
-    proactiveRefreshTimer = null;
+purgeLegacyStoredTokens();
+
+function clearExpiryTimer() {
+  if (expiryNotificationTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(expiryNotificationTimer);
+    expiryNotificationTimer = null;
   }
 }
 
-function scheduleProactiveRefresh(expMs: number) {
-  clearProactiveRefreshTimer();
+function scheduleExpiryNotification(expMs: number) {
+  clearExpiryTimer();
   if (typeof window === 'undefined') return;
-  const delay = Math.max(
-    60_000,
-    expMs - Date.now() - PROACTIVE_REFRESH_BUFFER_MS
-  );
-  proactiveRefreshTimer = window.setTimeout(() => {
-    if (auth.currentUser) {
-      void refreshAccessToken({ interactive: false });
-    }
+  const delay = Math.max(30_000, expMs - Date.now());
+  expiryNotificationTimer = window.setTimeout(() => {
+    cachedAccessToken = null;
+    cachedTokenExpMs = 0;
+    notifyTokenListeners(false);
   }, delay);
 }
 
-function saveTokenToStorage(token: string, expiresInSeconds?: number) {
+function setInMemoryToken(token: string, expiresInSeconds?: number) {
   const ttlMs =
     expiresInSeconds && expiresInSeconds > 120
       ? (expiresInSeconds - 120) * 1000
@@ -161,9 +115,7 @@ function saveTokenToStorage(token: string, expiresInSeconds?: number) {
   const expMs = Date.now() + ttlMs;
   cachedAccessToken = token;
   cachedTokenExpMs = expMs;
-  writeStorage(STORAGE_TOKEN_KEY, token);
-  writeStorage(STORAGE_TOKEN_EXP_KEY, String(expMs));
-  scheduleProactiveRefresh(expMs);
+  scheduleExpiryNotification(expMs);
   notifyTokenListeners(true);
 }
 
@@ -196,7 +148,9 @@ async function inspectTokenInfo(accessToken: string): Promise<TokenInfoResult> {
     }
     const data = await res.json();
     const grantedScopes: string = data?.scope || '';
-    const expiresInSeconds = data?.expires_in ? Number(data.expires_in) : undefined;
+    const expiresInSeconds = data?.expires_in
+      ? Number(data.expires_in)
+      : undefined;
     const hasSheetsScope = grantedScopes.includes(
       'https://www.googleapis.com/auth/spreadsheets'
     );
@@ -210,140 +164,61 @@ async function inspectTokenInfo(accessToken: string): Promise<TokenInfoResult> {
   }
 }
 
-async function requestGisSilentToken(): Promise<string | null> {
-  if (typeof window === 'undefined' || !OAUTH_CLIENT_ID) return null;
+function formatSignInError(error: unknown): Error {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
 
-  // Wait briefly if GIS script is still loading
-  if (!window.google?.accounts?.oauth2?.initTokenClient) {
-    await new Promise<void>((resolve) => {
-      let elapsed = 0;
-      const timer = window.setInterval(() => {
-        elapsed += 150;
-        if (window.google?.accounts?.oauth2?.initTokenClient || elapsed >= 1500) {
-          window.clearInterval(timer);
-          resolve();
-        }
-      }, 150);
-    });
+  if (code === 'auth/popup-blocked') {
+    return new Error(
+      'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วกดเข้าสู่ระบบอีกครั้ง'
+    );
   }
-
-  const initTokenClient = window.google?.accounts?.oauth2?.initTokenClient;
-  if (!initTokenClient) return null;
-
-  const loginHint = getLastSignedInEmail();
-
-  return await new Promise<string | null>((resolve) => {
-    let settled = false;
-    const finish = (token: string | null) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
-      resolve(token);
-    };
-
-    const timeoutId = window.setTimeout(() => {
-      finish(null);
-    }, SILENT_GIS_TIMEOUT_MS);
-
-    try {
-      const client = initTokenClient({
-        client_id: OAUTH_CLIENT_ID,
-        scope: SCOPES.join(' '),
-        hint: loginHint || undefined,
-        callback: (response) => {
-          if (response?.error || !response?.access_token) {
-            finish(null);
-            return;
-          }
-          const expiresIn = response.expires_in
-            ? Number(response.expires_in)
-            : undefined;
-          const grantedScope = response.scope || '';
-          if (
-            grantedScope &&
-            !grantedScope.includes('https://www.googleapis.com/auth/spreadsheets')
-          ) {
-            finish(null);
-            return;
-          }
-          writeStorage(STORAGE_SCOPE_GRANTED_KEY, '1');
-          saveTokenToStorage(
-            response.access_token,
-            Number.isFinite(expiresIn) ? expiresIn : undefined
-          );
-          finish(response.access_token);
-        },
-        error_callback: () => {
-          finish(null);
-        },
-      });
-
-      client.requestAccessToken({
-        prompt: '',
-        hint: loginHint || undefined,
-      });
-    } catch {
-      finish(null);
-    }
-  });
-}
-
-function bindVisibilityRefreshListeners() {
-  if (visibilityListenersBound || typeof window === 'undefined') return;
-  visibilityListenersBound = true;
-
-  const maybeRefreshIfNearExpiry = () => {
-    if (!auth.currentUser) return;
-    if (document.visibilityState === 'hidden') return;
-    const stored = loadStoredToken();
-    const expMs = cachedTokenExpMs || stored?.expMs || 0;
-    const hasValid = Boolean(cachedAccessToken || stored?.token);
-    if (!hasValid || expMs - Date.now() < PROACTIVE_REFRESH_BUFFER_MS) {
-      void refreshAccessToken({ interactive: false });
-    }
-  };
-
-  document.addEventListener('visibilitychange', maybeRefreshIfNearExpiry);
-  window.addEventListener('focus', maybeRefreshIfNearExpiry);
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request'
+  ) {
+    return new Error(
+      'ปิดหน้าต่างเข้าสู่ระบบก่อนเสร็จสิ้น กรุณากดปุ่มเข้าสู่ระบบอีกครั้ง'
+    );
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return new Error(
+      'โดเมนนี้ยังไม่ได้รับอนุญาตใน Firebase Auth กรุณาเพิ่มโดเมนใน Firebase Console → Authorized domains'
+    );
+  }
+  if (error instanceof Error) {
+    return error;
+  }
+  return new Error('เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
 }
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void
 ) => {
-  bindVisibilityRefreshListeners();
-
-  return onAuthStateChanged(auth, async (user: User | null) => {
+  return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
       if (user.email) {
         writeStorage(STORAGE_LAST_EMAIL_KEY, user.email);
       }
-      const stored = loadStoredToken();
-      const candidateToken = cachedAccessToken || stored?.token || null;
-      if (candidateToken) {
-        const info = await inspectTokenInfo(candidateToken);
-        if (info.valid && info.hasSheetsScope) {
-          saveTokenToStorage(candidateToken, info.expiresInSeconds);
-          writeStorage(STORAGE_SCOPE_GRANTED_KEY, '1');
-          if (onAuthSuccess) onAuthSuccess(user, candidateToken);
-          return;
-        }
-        clearAccessToken();
-      }
-
-      // Firebase session is still signed in: try silent GIS refresh before falling back
-      if (!isSigningIn) {
-        const silentToken = await refreshAccessToken({ interactive: false });
-        if (onAuthSuccess) {
-          onAuthSuccess(user, silentToken);
-        }
+      if (
+        cachedAccessToken &&
+        (!cachedTokenExpMs || Date.now() < cachedTokenExpMs)
+      ) {
+        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
+      } else if (!isSigningIn) {
+        cachedAccessToken = null;
+        cachedTokenExpMs = 0;
+        clearExpiryTimer();
+        notifyTokenListeners(false);
+        if (onAuthFailure) onAuthFailure();
       }
     } else {
       cachedAccessToken = null;
       cachedTokenExpMs = 0;
-      clearProactiveRefreshTimer();
-      removeStorage(STORAGE_TOKEN_KEY);
-      removeStorage(STORAGE_TOKEN_EXP_KEY);
+      clearExpiryTimer();
       notifyTokenListeners(false);
       if (onAuthFailure) onAuthFailure();
     }
@@ -354,6 +229,7 @@ export interface GoogleSignInOptions {
   forceAccountChooser?: boolean;
 }
 
+// Must be called directly from a button click or user interaction
 export const googleSignIn = async (
   options?: GoogleSignInOptions
 ): Promise<{
@@ -397,7 +273,9 @@ export const googleSignIn = async (
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('ไม่สามารถรับสิทธิ์การเข้าถึง Google Sheets ได้ กรุณาลองใหม่อีกครั้ง');
+      throw new Error(
+        'ไม่สามารถรับสิทธิ์การเข้าถึง Google Sheets ได้ กรุณาลองใหม่อีกครั้ง'
+      );
     }
 
     const info = await inspectTokenInfo(credential.accessToken);
@@ -413,12 +291,12 @@ export const googleSignIn = async (
       writeStorage(STORAGE_LAST_EMAIL_KEY, result.user.email);
     }
     writeStorage(STORAGE_SCOPE_GRANTED_KEY, '1');
-    saveTokenToStorage(credential.accessToken, info.expiresInSeconds);
+    setInMemoryToken(credential.accessToken, info.expiresInSeconds);
 
     return { user: result.user, accessToken: credential.accessToken };
   } catch (error) {
     console.error('Sign in error:', error);
-    throw error;
+    throw formatSignInError(error);
   } finally {
     isSigningIn = false;
   }
@@ -429,25 +307,22 @@ export const refreshAccessToken = async ({
 }: {
   interactive?: boolean;
 } = {}): Promise<string | null> => {
+  const existing = await getAccessToken();
+  if (existing) return existing;
+
+  // Never trigger popups in background/non-interactive contexts
+  if (!interactive) {
+    return null;
+  }
+
   if (activeRefreshPromise) {
     return activeRefreshPromise;
   }
 
   activeRefreshPromise = (async () => {
     try {
-      const silentToken = await requestGisSilentToken();
-      if (silentToken) {
-        return silentToken;
-      }
-
-      if (interactive) {
-        const res = await googleSignIn({ forceAccountChooser: false });
-        return res?.accessToken || null;
-      }
-
-      return null;
-    } catch {
-      return null;
+      const res = await googleSignIn({ forceAccountChooser: false });
+      return res?.accessToken || null;
     } finally {
       activeRefreshPromise = null;
     }
@@ -457,15 +332,11 @@ export const refreshAccessToken = async ({
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
-  if (cachedAccessToken && (!cachedTokenExpMs || Date.now() < cachedTokenExpMs)) {
+  if (
+    cachedAccessToken &&
+    (!cachedTokenExpMs || Date.now() < cachedTokenExpMs)
+  ) {
     return cachedAccessToken;
-  }
-  const stored = loadStoredToken();
-  if (stored) {
-    cachedAccessToken = stored.token;
-    cachedTokenExpMs = stored.expMs;
-    scheduleProactiveRefresh(stored.expMs);
-    return stored.token;
   }
   cachedAccessToken = null;
   cachedTokenExpMs = 0;
@@ -483,9 +354,8 @@ export const ensureValidAccessToken = async (
 export const clearAccessToken = () => {
   cachedAccessToken = null;
   cachedTokenExpMs = 0;
-  clearProactiveRefreshTimer();
-  removeStorage(STORAGE_TOKEN_KEY);
-  removeStorage(STORAGE_TOKEN_EXP_KEY);
+  clearExpiryTimer();
+  purgeLegacyStoredTokens();
   notifyTokenListeners(false);
 };
 
