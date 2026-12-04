@@ -1,0 +1,296 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Noto Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: "Playfair Display", "Noto Sans Thai", Georgia, serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --paper-bg: #F4EBD9;
+    --paper-card: #FCF8F0;
+    --paper-soft: #F6EFE1;
+    --paper-border: #DDD0B8;
+    --paper-shadow: #E4D7C0;
+
+    --sage-dark: #546646;
+    --sage-mid: #6F8260;
+    --sage-header: #859573;
+    --sage-light: #E9EFE2;
+
+    --rose-accent: #DE8A89;
+    --rose-deep: #B85C5E;
+    --rose-soft: #F9E7E5;
+
+    --ink-primary: #3F2822;
+    --ink-mahogany: #4D241E;
+    --ink-secondary: #756353;
+    --ink-muted: #938271;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--paper-bg);
+    background-image:
+      radial-gradient(rgba(133, 149, 115, 0.08) 1px, transparent 1px),
+      linear-gradient(180deg, #F7EFE1 0%, #F3E9D6 100%);
+    background-size: 24px 24px, 100% 100%;
+    color: var(--ink-primary);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft Spring Botanical Parchment Cards */
+.paper-card {
+  background-color: #FCF8F0;
+  border: 1px solid #DDD0B8;
+  border-radius: 0.875rem;
+  box-shadow: 0 2px 6px rgba(77, 50, 34, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.paper-card-soft {
+  background-color: #F6EFE1;
+  border: 1px solid #DFD2BC;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(77, 50, 34, 0.05);
+}
+
+/* Botanical Sage Header Band (for featured cards matching reference) */
+.sage-card-header {
+  background: linear-gradient(180deg, #8B9B79 0%, #7C8D6B 100%);
+  color: #FCF8F0;
+  border-bottom: 1px solid #6F805E;
+}
+
+/* Botanical Stitch Border Rule (sage & dusty rose double rule under header) */
+.spring-stitch-rule {
+  height: 5px;
+  background-image: linear-gradient(
+    to bottom,
+    #889977 0px,
+    #889977 2px,
+    #FBF5EA 2px,
+    #FBF5EA 3px,
+    #DE8A89 3px,
+    #DE8A89 5px
+  );
+}
+
+/* Tactile Botanical Buttons */
+.tactile-btn-blue {
+  background-color: #6B7D5B;
+  border: 1px solid #566648;
+  color: #FCF8F0;
+  box-shadow: 0 2px 0 #4D5D40;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease;
+}
+.tactile-btn-blue:hover:not(:disabled) {
+  background-color: #5D6F4E;
+  transform: translateY(-1px);
+}
+.tactile-btn-blue:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #4D5D40;
+}
+
+.tactile-btn-yellow {
+  background-color: #F4E0A0;
+  border: 1px solid #D3B663;
+  color: #5C4310;
+  box-shadow: 0 2px 0 #DFC87E;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease;
+}
+.tactile-btn-yellow:hover:not(:disabled) {
+  background-color: #EED58B;
+  transform: translateY(-1px);
+}
+.tactile-btn-yellow:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #DFC87E;
+}
+
+.tactile-btn-pink {
+  background-color: #DE8A89;
+  border: 1px solid #C57070;
+  color: #FFFDF9;
+  box-shadow: 0 2px 0 #B66060;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease;
+}
+.tactile-btn-pink:hover:not(:disabled) {
+  background-color: #D27B7A;
+  transform: translateY(-1px);
+}
+.tactile-btn-pink:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #B66060;
+}
+
+.tactile-btn-lavender {
+  background-color: #EAE4D7;
+  border: 1px solid #C9BFA9;
+  color: #4D241E;
+  box-shadow: 0 2px 0 #D4CAB5;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease;
+}
+.tactile-btn-lavender:hover:not(:disabled) {
+  background-color: #E1DACB;
+  transform: translateY(-1px);
+}
+.tactile-btn-lavender:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #D4CAB5;
+}
+
+.tactile-btn-cream {
+  background-color: #FCF8F0;
+  border: 1px solid #D8CBB3;
+  color: #4D241E;
+  box-shadow: 0 2px 0 #E2D6C1;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease;
+}
+.tactile-btn-cream:hover:not(:disabled) {
+  background-color: #F4ECDD;
+}
+.tactile-btn-cream:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #E2D6C1;
+}
+
+/* Botanical Label Tags (subtle paper ribbons) */
+.washi-tape-pink {
+  background-color: #F7E2E0;
+  border: 1px solid #E3B5B3;
+  color: #7D3234;
+}
+
+.washi-tape-blue {
+  background-color: #E7EFE0;
+  border: 1px solid #BCC9AE;
+  color: #425533;
+}
+
+.washi-tape-yellow {
+  background-color: #F7ECC8;
+  border: 1px solid #DEC884;
+  color: #634B16;
+}
+
+.washi-tape-lavender {
+  background-color: #EFE9DC;
+  border: 1px solid #D3C6AE;
+  color: #543D2C;
+}
+
+.washi-tape-mint {
+  background-color: #E5EFE0;
+  border: 1px solid #B5C7AA;
+  color: #3C5131;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactile-btn-blue,
+  .tactile-btn-yellow,
+  .tactile-btn-pink,
+  .tactile-btn-lavender,
+  .tactile-btn-cream {
+    transition: none;
+  }
+}
+
+/* Official Google Sign-In Button Styles */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  -webkit-appearance: none;
+  background-color: #FCF8F0;
+  background-image: none;
+  border: 1.5px solid #D5C6AE;
+  border-radius: 9999px;
+  box-sizing: border-box;
+  box-shadow: 0 2px 0 #DFD2BC;
+  color: #4D241E;
+  cursor: pointer;
+  font-family: "Noto Sans Thai", sans-serif;
+  font-size: 14px;
+  height: 44px;
+  letter-spacing: 0.2px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 20px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.2s, transform 0.15s, box-shadow 0.15s;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: auto;
+  max-width: 400px;
+  min-width: min-content;
+}
+
+.gsi-material-button .gsi-material-button-icon {
+  height: 20px;
+  margin-right: 12px;
+  min-width: 20px;
+  width: 20px;
+}
+
+.gsi-material-button .gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  height: 100%;
+  justify-content: space-between;
+  position: relative;
+  width: 100%;
+}
+
+.gsi-material-button .gsi-material-button-contents {
+  flex-grow: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+.gsi-material-button .gsi-material-button-state {
+  transition: opacity 0.218s;
+  bottom: 0;
+  left: 0;
+  opacity: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.gsi-material-button:disabled {
+  cursor: default;
+  background-color: #F4EBD9;
+  border-color: #DFD2BC;
+}
+
+.gsi-material-button:disabled .gsi-material-button-contents {
+  opacity: 0.5;
+}
+
+.gsi-material-button:disabled .gsi-material-button-icon {
+  opacity: 0.5;
+}
+
+.gsi-material-button:not(:disabled):hover {
+  background-color: #F7EDE0;
+  transform: translateY(-1px);
+}
+
+.gsi-material-button:not(:disabled):active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #DFD2BC;
+}
